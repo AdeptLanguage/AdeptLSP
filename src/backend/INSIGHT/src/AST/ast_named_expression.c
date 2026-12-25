@@ -85,7 +85,7 @@ void ast_named_expression_list_insert_sorted(ast_named_expression_list_t *sorted
 }
 
 void ast_named_expression_list_sort(ast_named_expression_list_t *list){
-    qsort(list->expressions, list->length, sizeof(ast_named_expression_t), ast_named_expressions_cmp);
+    if(list->length > 1) qsort(list->expressions, list->length, sizeof(ast_named_expression_t), ast_named_expressions_cmp);
 }
 
 // ---

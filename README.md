@@ -78,3 +78,26 @@ To only rebuild the frontend, you can build it like a normal Adept project using
 adept
 ```
 
+
+## Running the tests
+
+Run `make test` with Adept 2.8 and Python 3 on your PATH. The tests launch the
+built server and send LSP messages over stdio. They cover document changes,
+UTF-16 positions, diagnostics, and navigation within open buffers and imports.
+
+The server uses Adept's lexer and parser for insight. Hover and go-to-definition
+match names in the parsed declarations and can return multiple matches for
+overloads. Diagnostics cover lexing and parsing.
+
+## Refreshing Insight
+
+After updating the upstream Adept 2.8 checkout, point the refresh target at the
+source checkout and an existing CMake build directory for it.
+
+```sh
+make refresh-insight ADEPT_SOURCE=/path/to/Adept ADEPT_BUILD=/path/to/Adept/build/macOS-Release
+make test
+```
+
+The target runs Adept's upstream `insight` target and copies the generated
+sources and headers into `src/backend/INSIGHT`.

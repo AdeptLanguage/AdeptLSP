@@ -1,51 +1,59 @@
-
 import JSON
 import "headers.adept"
 
-struct Message (method String, id JSON, params JSON) {
-    func toString String {
-        return sprintf("method=%S, id=%S, params=%S", this.method, this.id.toString(), this.params.toString())
-    }
-}
+foreign server_decode_json_unicode(*ubyte, usize) usize
+
+struct Message (method String, id JSON, params JSON, valid_json bool)
 
 func lsp\readMessage() *Message {
-    json JSON = readJSON()
-    log("[received] %S\n", toString(json))
+    length usize = readContentLength()
+    if length == 0, return null
+
+    buffer *ubyte = new ubyte * (length + 1)
+    if fread(buffer, 1, length, stdin) != length {
+        delete buffer
+        return null
+    }
+
+    decoded_length usize = server_decode_json_unicode(buffer, length)
+    text String = POD String(buffer, decoded_length, length + 1, ::OWN)
+    json JSON
+    trimmed String = text.trimmedView()
+    if trimmed.length != 0, json = JSONFromString(trimmed)
 
     message *Message = new Message
+    message.valid_json = json.kind() != ::UNDEFINED
+    if json.kind() != ::OBJECT, return message
+
     message.id = json.field("id").toOwned()
     message.method = json.field("method").string().orElse("").toOwned()
     message.params = json.field("params").toOwned()
+    log("[received] %S\n", message.method)
     return message
-}
-
-func readJSON() JSON {
-    log("Reading message headers...\n")
-    headers Headers = readHeaders()
-
-    capacity usize = headers.content_length + 1
-    buffer *ubyte = new ubyte * capacity
-
-    log("Reading message content...\n")
-    num_read usize = fread(buffer, 1, headers.content_length, stdin)
-
-    if num_read != headers.content_length {
-        log("Error: num_read != headers.content_length\n")
-        fprintf(stderr, "Error: num_read != headers.content_length\n")
-        abort()
-    }
-
-    json_text String = POD String(buffer, num_read, capacity, ::OWN)
-    log("[read] %S\n", json_text)
-
-    log("Parsing message content...\n")
-    return JSONFromString(json_text)
 }
 
 func lsp\writeMessage(json JSON) {
     content String = json.serialize()
-    log("[sending] %S\n", content)
-
-    printf("Content-Length: %d\r\n\r\n%S", content.length, content)
+    printf("Content-Length: %zu\r\n\r\n", content.length)
+    fwrite(content.array, 1, content.length, stdout)
     fflush(stdout)
+}
+
+func lsp\reply(id, result JSON) {
+    lsp\writeMessage(JSON({
+        AsymmetricPair("jsonrpc", JSON("2.0")),
+        AsymmetricPair("id", id.toOwned()),
+        AsymmetricPair("result", result.toOwned()),
+    }))
+}
+
+func lsp\error(id JSON, code double, message String) {
+    lsp\writeMessage(JSON({
+        AsymmetricPair("jsonrpc", JSON("2.0")),
+        AsymmetricPair("id", id.toOwned()),
+        AsymmetricPair("error", JSON({
+            AsymmetricPair("code", JSON(code)),
+            AsymmetricPair("message", JSON(message.clone())),
+        })),
+    }))
 }

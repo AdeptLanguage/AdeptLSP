@@ -27,7 +27,16 @@ typedef struct defer_scope {
     struct defer_scope *parent;
     weak_cstr_t label;
     trait_t traits;
+    #ifdef ADEPT_INSIGHT_BUILD
+    parse_ctx_t *insight_ctx;
+    struct insight_local *insight_locals;
+    length_t insight_locals_length, insight_locals_capacity;
+    #endif
 } defer_scope_t;
+
+#ifdef ADEPT_INSIGHT_BUILD
+void parse_insight_add_local(parse_ctx_t *ctx, defer_scope_t *scope, weak_cstr_t name);
+#endif
 
 // ------------------ defer_scope_create ------------------
 // Creates a defer scope

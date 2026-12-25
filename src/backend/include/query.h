@@ -21,6 +21,8 @@ typedef trait_t query_features_t;
 #define QUERY_FEATURE_NONE TRAIT_NONE
 #define QUERY_FEATURE_INCLUDE_ARG_INFO TRAIT_1
 #define QUERY_FEATURE_INCLUDE_CALLS TRAIT_2
+#define QUERY_FEATURE_PARTIAL_AST TRAIT_3
+#define QUERY_FEATURE_LOCALS TRAIT_4
 
 // ---------------- query_t ----------------
 // A Query

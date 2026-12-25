@@ -13,6 +13,7 @@
 #include "LEX/token.h"
 #include "PARSE/parse_ctx.h"
 #include "PARSE/parse_expr.h"
+#include "PARSE/parse_stmt.h"
 #include "PARSE/parse_type.h"
 #include "PARSE/parse_util.h"
 #include "TOKEN/token_data.h"
@@ -1280,6 +1281,9 @@ errorcode_t parse_expr_def(parse_ctx_t *ctx, ast_expr_t **out_expr){
         }
     }
 
+    #ifdef ADEPT_INSIGHT_BUILD
+    parse_insight_add_local(ctx, ctx->insight_scope, name);
+    #endif
     *out_expr = ast_expr_create_declaration(expr_id, source, name, type, traits, value, NO_AST_EXPR_LIST);
     return SUCCESS;
 }

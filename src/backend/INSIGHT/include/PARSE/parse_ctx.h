@@ -26,6 +26,9 @@ typedef struct {
     ast_t *ast;
     length_t *i;
     ast_func_t *func;
+    #ifdef ADEPT_INSIGHT_BUILD
+    struct defer_scope *insight_scope;
+    #endif
 
     // NOTE: 256 is the max number of meta ends that can be expected
     length_t meta_ends_expected;

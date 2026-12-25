@@ -203,9 +203,11 @@ strong_cstr_t filename_absolute(const char *filename){
     #else
         strong_cstr_t buffer = realpath(filename, NULL);
 
+        #ifndef ADEPT_INSIGHT_BUILD
         if(buffer == NULL){
             die("filename_absolute() - Could not determine absolute path for '%s'\n", filename);
         }
+        #endif
 
         return buffer;
     #endif

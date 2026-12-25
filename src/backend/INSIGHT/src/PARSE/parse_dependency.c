@@ -142,6 +142,7 @@ errorcode_t parse_import_object(parse_ctx_t *ctx, strong_cstr_t relative_filenam
     object_t *new_object = compiler_new_object(ctx->compiler);
     new_object->filename = relative_filename;
     new_object->full_filename = absolute_filename;
+    new_object->compilation_stage = COMPILATION_STAGE_FILENAME;
 
     if(compiler_read_file(ctx->compiler, new_object)) return FAILURE;
 

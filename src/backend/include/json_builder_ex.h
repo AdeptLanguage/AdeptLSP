@@ -7,6 +7,11 @@
 #include "UTIL/ground.h"
 #include "DRVR/compiler.h"
 
+typedef struct {
+    length_t index, line, character;
+} text_position_t;
+
+void json_build_range(json_builder_t *builder, object_t *object, source_t source, text_position_t *position);
 void json_build_source(json_builder_t *builder, compiler_t *compiler, source_t source);
 void json_build_func_definition(json_builder_t *builder, ast_func_t *func);
 

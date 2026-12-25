@@ -39,19 +39,19 @@ errorcode_t parse(compiler_t *compiler, object_t *object){
     }
 
     if(ctx.prename) free(ctx.prename);
-    qsort(object->ast.poly_funcs, object->ast.poly_funcs_length, sizeof(ast_poly_func_t), &ast_poly_funcs_cmp);
-    qsort(object->ast.polymorphic_methods, object->ast.polymorphic_methods_length, sizeof(ast_poly_func_t), &ast_poly_funcs_cmp);
+    if(object->ast.poly_funcs_length > 1) qsort(object->ast.poly_funcs, object->ast.poly_funcs_length, sizeof(ast_poly_func_t), &ast_poly_funcs_cmp);
+    if(object->ast.polymorphic_methods_length > 1) qsort(object->ast.polymorphic_methods, object->ast.polymorphic_methods_length, sizeof(ast_poly_func_t), &ast_poly_funcs_cmp);
     return SUCCESS;
 }
 
-errorcode_t parse_tokens(parse_ctx_t *ctx){
+static errorcode_t parse_tokens_impl(parse_ctx_t *ctx){
     // Expects from 'ctx': compiler, object, tokenlist, ast
 
-    length_t i = 0;
     token_t *tokens = ctx->tokenlist->tokens;
     length_t tokens_length = ctx->tokenlist->length;
 
-    for(ctx->i = &i; i != tokens_length; i++){
+    for(; *ctx->i != tokens_length; (*ctx->i)++){
+        length_t i = *ctx->i;
         switch(tokens[i].id){
         case TOKEN_NEWLINE:
             break;
@@ -154,4 +154,13 @@ errorcode_t parse_tokens(parse_ctx_t *ctx){
     }
 
     return SUCCESS;
+}
+
+errorcode_t parse_tokens(parse_ctx_t *ctx){
+    length_t *previous_index = ctx->i;
+    length_t index = 0;
+    ctx->i = &index;
+    errorcode_t result = parse_tokens_impl(ctx);
+    ctx->i = previous_index;
+    return result;
 }

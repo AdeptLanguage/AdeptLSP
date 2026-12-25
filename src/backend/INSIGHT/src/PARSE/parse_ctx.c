@@ -19,6 +19,9 @@ void parse_ctx_init(parse_ctx_t *ctx, compiler_t *compiler, object_t *object){
     ctx->ast = &object->ast;
     ctx->i = NULL;
     ctx->func = NULL;
+    #ifdef ADEPT_INSIGHT_BUILD
+    ctx->insight_scope = NULL;
+    #endif
     ctx->meta_ends_expected = 0;
     memset(ctx->meta_else_allowed_flag, 0, sizeof(ctx->meta_else_allowed_flag));
     ctx->angle_bracket_repeat = 0;
@@ -38,6 +41,9 @@ void parse_ctx_fork(parse_ctx_t *ctx, object_t *new_object, parse_ctx_t *out_ctx
     out_ctx_fork->tokenlist = &new_object->tokenlist;
     
     out_ctx_fork->func = NULL;
+    #ifdef ADEPT_INSIGHT_BUILD
+    out_ctx_fork->insight_scope = NULL;
+    #endif
     out_ctx_fork->meta_ends_expected = 0;
     memset(out_ctx_fork->meta_else_allowed_flag, 0, sizeof(out_ctx_fork->meta_else_allowed_flag));
     out_ctx_fork->angle_bracket_repeat = 0;

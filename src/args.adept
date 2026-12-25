@@ -35,6 +35,9 @@ func parseArgs(argc int, argv **ubyte) successful {
         return false
     }
 
+    if !adeptls\infrastructure.endsWith("/") and !adeptls\infrastructure.endsWith("\\") {
+        adeptls\infrastructure.append('/'ub)
+    }
     return true
 }
 

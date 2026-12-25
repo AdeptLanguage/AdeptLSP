@@ -11,68 +11,60 @@ import "args.adept"
 import "constants.adept"
 
 func main(argc int, argv **ubyte) int {
-    adeptls\running bool = true
-    adeptls\did_shutdown bool = false
-
-    log("Starting up adeptls!\n")
-
-    log("Initializing logging...\n")
+    server_binary_stdio()
     initializeLogging()
+    defer finalizeLogging()
 
-    log("Parsing arguments...\n")
-    unless parseArgs(argc, argv) {
-        return 1
-    }
+    unless parseArgs(argc, argv), return 1
 
-    log("Waiting for initialization request...\n")
-
-    while adeptls\running {
-        log("Waiting for next message...\n")
+    initialized bool = false
+    did_shutdown bool = false
+    until break {
         message *Message = lsp\readMessage()
+        if message == null, break
+        defer del(message)
 
-        defer {
-            log("Disposing of message...\n")
-            del(message)
+        if !message.valid_json {
+            lsp\error(JSON\null(), -32700.0, "Parse error")
+            continue
         }
 
-        log("Processing Message:\n")
-        log("%S\n", message.toString())
-        log("\n")
+        if message.method == "exit", break
 
-        if message.method == "initialize" {
+        request bool = message.id.kind() != ::UNDEFINED
+        if did_shutdown {
+            if request, lsp\error(message.id, -32600.0, "Server has shut down")
+        } elif message.method == "initialize" and request and !initialized {
             initialize(message.id)
-        } elif message.method == "initialized" {
-            initialized()
-        } elif message.method == "shutdown" {
-            shutdown(message.id)
-            adeptls\did_shutdown = true
-        } elif message.method == "exit" {
-            adeptls\running = false
+            initialized = true
+        } elif !initialized {
+            if request, lsp\error(message.id, -32002.0, "Server has not been initialized")
+        } elif message.method == "shutdown" and request {
+            lsp\reply(message.id, JSON\null())
+            did_shutdown = true
+        } elif !request {
+            if message.method == "textDocument/didOpen", openDocument(message)
+            if message.method == "textDocument/didClose", closeDocument(message)
+            if message.method == "textDocument/didChange", changeDocument(message)
         } elif message.method == "textDocument/hover" {
-            hover(message)
-        } elif message.method == "textDocument/didOpen" {
-            openDocument(message)
-        } elif message.method == "textDocument/didClose" {
-            closeDocument(message)
-        } elif message.method == "textDocument/didChange" {
-            changeDocument(message)
+            lsp\reply(message.id, hover(message))
         } elif message.method == "textDocument/completion" {
-            completion(message)
+            lsp\reply(message.id, completion(message))
         } elif message.method == "textDocument/definition" {
-            definition(message)
+            lsp\reply(message.id, definition(message))
+        } else {
+            lsp\error(message.id, -32601.0, "Method not found")
         }
     }
 
-    log("Exiting!\n")
-
-    finalizeLogging()
-    return adeptls\did_shutdown ? 0 : 1
+    return did_shutdown ? 0 : 1
 }
 
 define TEXT_DOCUMENT_SYNC_KIND_FULL = 1.0
 
 func initialize(id JSON) {
     capabilities <<String, JSON> AsymmetricPair> InitializerList = {
+        AsymmetricPair("positionEncoding", JSON("utf-16")),
         AsymmetricPair("hoverProvider", JSON(true)),
         AsymmetricPair("definitionProvider", JSON(true)),
         AsymmetricPair("textDocumentSync", JSON({
@@ -80,297 +72,187 @@ func initialize(id JSON) {
             AsymmetricPair("change", JSON(TEXT_DOCUMENT_SYNC_KIND_FULL))
         })),
         AsymmetricPair("completionProvider", JSON({
-            AsymmetricPair("triggerCharacters", JSON({ JSON("\\") })),
+            AsymmetricPair("triggerCharacters", JSON({ JSON("\\"), JSON("(") })),
         })),
     }
 
-    response JSON = JSON({
-        AsymmetricPair("jsonrpc", JSON("2.0")),
-        AsymmetricPair("id", id),
-        AsymmetricPair("result", JSON({
-            AsymmetricPair("capabilities", JSON(capabilities)),
-            AsymmetricPair("serverInfo", JSON({
-                AsymmetricPair("name", JSON("adeptls")),
-                AsymmetricPair("version", JSON("2.8"))
-            }))
-        }))
-    })
-
-    lsp\writeMessage(response)
+    lsp\reply(id, JSON({
+        AsymmetricPair("capabilities", JSON(capabilities)),
+        AsymmetricPair("serverInfo", JSON({
+            AsymmetricPair("name", JSON("adeptls")),
+            AsymmetricPair("version", JSON("2.8")),
+        })),
+    }))
 }
 
-func initialized() {
-    log("Initialization successful!\n")
+func getDocument(message *Message) *Document {
+    uri String = message.params.field("textDocument").field("uri").string().orElse("")
+    return adeptls\documents.getPointer(uri)
 }
 
-func shutdown(id JSON) {
-    response JSON = JSON({
-        AsymmetricPair("jsonrpc", JSON("2.0")),
-        AsymmetricPair("id", id),
-        AsymmetricPair("result", JSON\null())
-    })
-
-    lsp\writeMessage(response)
-}
-
-func getIdentifierTokenUnderCaret(document *Document, position Position) <IdentifierToken> Optional {
-    if document == null, return none()
-
-    each IdentifierToken in static document.identifierTokens {
-        if it.range.contains(position) {
-            return some(it)
-        }
-    }
-
-    return none()
-}
-
-func hover(message *Message) {
-    id JSON = message.id
-    text_document JSON = message.params.field("textDocument")
+func getIdentifier(document *Document, message *Message) String {
     position Position = Position(message.params.field("position"))
-    uri String = text_document.field("uri").string().orElse("")
-
-    document *Document = adeptls\documents.documents.getPointer(uri)
-    hover_text String
-
-    identifer_token <IdentifierToken> Optional = getIdentifierTokenUnderCaret(document, position)
-
-    if identifer_token.has {
-        identifier StringView = identifer_token.value.content
-    
-        // Append function definitions that have the same name as the identifier being hovered
-        each Function in static document.functions {
-            if it.symbol.name == identifier {
-                if hover_text != "" {
-                    hover_text.append('\n'ub)
-                }
-                hover_text.append(it.symbol.definition)
-            }
-        }
-
-        // Append composite definitions that have the same name as the identifier being hovered
-        each Composite in static document.composites {
-            if it.symbol.name == identifier {
-                if hover_text != "" {
-                    hover_text.append('\n'ub)
-                }
-                hover_text.append(it.symbol.definition)
-            }
-        }
-
-        // Append alias definitions that have the same name as the identifier being hovered
-        each Alias in static document.aliases {
-            if it.symbol.name == identifier {
-                if hover_text != "" {
-                    hover_text.append('\n'ub)
-                }
-                hover_text.append(it.symbol.definition)
-            }
-        }
-
-        // Append function alias definitions that have the same name as the identifier being hovered
-        each FunctionAlias in static document.function_aliases {
-            if it.symbol.name == identifier {
-                if hover_text != "" {
-                    hover_text.append('\n'ub)
-                }
-                hover_text.append(it.symbol.definition)
-            }
-        }
-
-        // Append enum definitions that have the same name as the identifier being hovered
-        each Enum in static document.enums {
-            if it.symbol.name == identifier {
-                if hover_text != "" {
-                    hover_text.append('\n'ub)
-                }
-                hover_text.append(it.symbol.definition)
-            }
-        }
-
-        each NamedExpression in static document.named_expressions {
-            if it.symbol.name == identifier {
-                if hover_text != "" {
-                    hover_text.append('\n'ub)
-                }
-                hover_text.append(it.symbol.definition)
-            }
+    tokens <<JSON> List> Optional = document.analysis.field("identifierTokens").array()
+    if tokens.has {
+        each JSON in static tokens.value {
+            range Range = Range(it.field("range"))
+            if range.contains(position), return it.field("content").string().orElse("").clone()
         }
     }
-
-    result JSON
-
-    if hover_text == "" {
-        result = JSON\null()
-    } else {
-        result = JSON({
-            AsymmetricPair("contents", JSON({
-                AsymmetricPair("kind", JSON("plaintext")),
-                AsymmetricPair("value", JSON(hover_text.commit()))
-            }))
-        })
-    }
-
-    response JSON = JSON({
-        AsymmetricPair("jsonrpc", JSON("2.0")),
-        AsymmetricPair("id", id.toOwned()),
-        AsymmetricPair("result", result.toOwned())
-    })
-
-    lsp\writeMessage(response)
+    return ""
 }
 
-func completion(message *Message) {
-    id JSON = message.id
-    text_document JSON = message.params.field("textDocument")
-    _position Position = Position(message.params.field("position"))
-    uri String = text_document.field("uri").string().orElse("")
+record SymbolGroup (key String, kind int)
 
-    document *Document = adeptls\documents.documents.getPointer(uri)
-    items JSON = JSON\array()
-
-    if document {
-        each Function in static document.functions {
-            items.add(JSON({
-                AsymmetricPair("label", JSON(it.symbol.name.clone())),
-                AsymmetricPair("kind", JSON(CompletionItemKind\Function)),
-                AsymmetricPair("detail", JSON(it.symbol.definition.clone())),
-            }))
-        }
-
-        each FunctionAlias in static document.function_aliases {
-            items.add(JSON({
-                AsymmetricPair("label", JSON(it.symbol.name.clone())),
-                AsymmetricPair("kind", JSON(CompletionItemKind\Function)),
-                AsymmetricPair("detail", JSON(it.symbol.definition.clone())),
-            }))
-        }
-
-        each NamedExpression in static document.named_expressions {
-            items.add(JSON({
-                AsymmetricPair("label", JSON(it.symbol.name.clone())),
-                AsymmetricPair("kind", JSON(CompletionItemKind\Constant)),
-                AsymmetricPair("detail", JSON(it.symbol.definition.clone())),
-            }))
-        }
-
-        each Composite in static document.composites {
-            items.add(JSON({
-                AsymmetricPair("label", JSON(it.symbol.name.clone())),
-                AsymmetricPair("kind", JSON(CompletionItemKind\Struct)),
-                AsymmetricPair("detail", JSON(it.symbol.definition.clone())),
-            }))
-        }
-
-        each Enum in static document.enums {
-            items.add(JSON({
-                AsymmetricPair("label", JSON(it.symbol.name.clone())),
-                AsymmetricPair("kind", JSON(CompletionItemKind\Enum)),
-                AsymmetricPair("detail", JSON(it.symbol.definition.clone())),
-            }))
-        }
-
-        each Alias in static document.aliases {
-            items.add(JSON({
-                AsymmetricPair("label", JSON(it.symbol.name.clone())),
-                AsymmetricPair("kind", JSON(CompletionItemKind\Struct)),
-                AsymmetricPair("detail", JSON(it.symbol.definition.clone())),
-            }))
-        }
-    }
-
-    result JSON = JSON\null()
-
-    if items.kind() != ::NULL {
-        result = JSON({
-            AsymmetricPair("isIncomplete", JSON(true)),
-            AsymmetricPair("items", items.commit()),
-        })
-    }
-
-    response JSON = JSON({
-        AsymmetricPair("jsonrpc", JSON("2.0")),
-        AsymmetricPair("id", id.toOwned()),
-        AsymmetricPair("result", result.toOwned())
-    })
-
-    lsp\writeMessage(response)
+define SYMBOL_GROUP_COUNT = 6
+adeptls\symbol_groups 6 SymbolGroup = {
+    SymbolGroup("functions", CompletionItemKind\Function),
+    SymbolGroup("function_aliases", CompletionItemKind\Function),
+    SymbolGroup("namedExpressions", CompletionItemKind\Constant),
+    SymbolGroup("composites", CompletionItemKind\Struct),
+    SymbolGroup("enums", CompletionItemKind\Enum),
+    SymbolGroup("aliases", CompletionItemKind\Struct),
 }
 
-func definition(message *Message) {
-    id JSON = message.id
-    text_document JSON = message.params.field("textDocument")
-    position Position = Position(message.params.field("position"))
-    uri String = text_document.field("uri").string().orElse("")
-
-    result JSON = JSON\null()
-    document *Document = adeptls\documents.documents.getPointer(uri)
-
-    if document {
-        text_index <usize> Optional = getTextIndex(document.text_content, position)
-
-        if text_index.has {
-            identifer_token <IdentifierToken> Optional = getIdentifierTokenUnderCaret(document, position)
-            identifer StringView = identifer_token.value.content
-
-            result = getDefinitionsFor(document, identifer)
-        }
-    }
-
-    response JSON = JSON({
-        AsymmetricPair("jsonrpc", JSON("2.0")),
-        AsymmetricPair("id", id.toOwned()),
-        AsymmetricPair("result", result.toOwned())
-    })
-
-    lsp\writeMessage(response)
-}
-
-func getDefinitionsFor(document *Document, identifier String) JSON {
+func hover(message *Message) JSON {
+    document *Document = getDocument(message)
     if document == null, return JSON\null()
 
-    result JSON = JSON\array()
+    identifier String = getIdentifier(document, message)
+    if identifier == "", return JSON\null()
 
-    each Function in document.functions {
-        if it.symbol.name == identifier {
-            location <Location> Optional = it.symbol.source.toLocation()
-
-            if location.has {
-                result.add(location.value.toJSON())
-            }
+    text String
+    ast JSON = document.analysis.field("ast")
+    for i usize = 0; i < SYMBOL_GROUP_COUNT; i++ {
+        symbols <<JSON> List> Optional = ast.field(adeptls\symbol_groups[i].key).array()
+        if !symbols.has, continue
+        each JSON in static symbols.value {
+            if it.field("name").string().orElse("") != identifier, continue
+            if text != "", text.append('\n'ub)
+            text.append(it.field("definition").string().orElse(""))
         }
     }
 
-    each FunctionAlias in document.function_aliases {
-        if it.symbol.name == identifier {
-            location <Location> Optional = it.symbol.source.toLocation()
+    if text == "", return JSON\null()
+    return JSON({
+        AsymmetricPair("contents", JSON({
+            AsymmetricPair("kind", JSON("plaintext")),
+            AsymmetricPair("value", JSON(text.commit())),
+        })),
+    })
+}
 
-            if location.has {
-                result.add(location.value.toJSON())
+func getCompletionToken(document *Document, position Position) JSON {
+    tokens <<JSON> List> Optional = document.analysis.field("identifierTokens").array()
+    if tokens.has {
+        each JSON in static tokens.value {
+            range Range = Range(it.field("range"))
+            // Completion also applies immediately after the identifier's last character.
+            if range.start <= position and position <= range.end, return it.toOwned()
+        }
+    }
+    return JSON\undefined()
+}
+
+func addLocalCompletions(items *JSON, document *Document, position Position) {
+    locals <<JSON> List> Optional = document.analysis.field("locals").array()
+    if !locals.has, return
+
+    seen JSON = JSON\object()
+
+    each JSON in static locals.value {
+        range Range = Range(it.field("range"))
+        if !(range.start <= position and position <= range.end), continue
+
+        name String = it.field("name").string().orElse("")
+        if seen.field(name).kind() != ::UNDEFINED, continue
+        seen.add(name.clone(), JSON(true))
+        items.add(JSON({
+            AsymmetricPair("label", JSON(name.clone())),
+            AsymmetricPair("kind", JSON(CompletionItemKind\Variable)),
+        }))
+    }
+}
+
+func completion(message *Message) JSON {
+    items JSON = JSON\array()
+    document *Document = getDocument(message)
+    if document == null, return items.commit()
+
+    position Position = Position(message.params.field("position"))
+    token JSON = getCompletionToken(document, position)
+    name_at_cursor String = token.field("content").string().orElse("")
+    qualified bool = name_at_cursor.contains('\\'ub)
+    token_range Range = Range(token.field("range"))
+    prefix String
+    if qualified {
+        // Adept identifier characters are ASCII, so their UTF-16 width equals their byte width.
+        prefix = name_at_cursor.range(0, min(name_at_cursor.length, position.character - token_range.start.character))
+    } else {
+        addLocalCompletions(&items, document, position)
+    }
+
+    ast JSON = document.analysis.field("ast")
+    incomplete bool = ast.kind() != ::OBJECT
+    if incomplete, ast = document.analysis.field("partialAst")
+
+    for i usize = 0; i < SYMBOL_GROUP_COUNT; i++ {
+        group SymbolGroup = adeptls\symbol_groups[i]
+        symbols <<JSON> List> Optional = ast.field(group.key).array()
+        if !symbols.has, continue
+        each JSON in static symbols.value {
+            name String = it.field("name").string().orElse("")
+            if qualified {
+                if !name.contains('\\'ub) or !name.startsWith(prefix), continue
             }
+
+            item JSON = JSON\object()
+            item.add("label", JSON(name.clone()))
+            item.add("kind", JSON(group.kind as double))
+            item.add("detail", JSON(it.field("definition").string().orElse("").clone()))
+            if qualified {
+                item.add("textEdit", JSON({
+                    AsymmetricPair("range", token_range.toJSON()),
+                    AsymmetricPair("newText", JSON(name.clone())),
+                }))
+            }
+            items.add(item.commit())
         }
     }
 
-    each Composite in document.composites {
-        if it.symbol.name == identifier {
-            location <Location> Optional = it.symbol.source.toLocation()
+    return JSON({
+        AsymmetricPair("isIncomplete", JSON(incomplete)),
+        AsymmetricPair("items", items.commit()),
+    })
+}
 
-            if location.has {
-                result.add(location.value.toJSON())
-            }
+func definition(message *Message) JSON {
+    document *Document = getDocument(message)
+    if document == null, return JSON\null()
+
+    identifier String = getIdentifier(document, message)
+    if identifier == "", return JSON\null()
+
+    ast JSON = document.analysis.field("ast")
+    locations JSON = JSON\array()
+
+    for i usize = 0; i < SYMBOL_GROUP_COUNT; i++ {
+        symbols <<JSON> List> Optional = ast.field(adeptls\symbol_groups[i].key).array()
+        if !symbols.has, continue
+        each JSON in static symbols.value {
+            if it.field("name").string().orElse("") != identifier, continue
+
+            source JSON = it.field("source")
+            filename String = source.field("object").string().orElse("")
+            if filename == "", continue
+
+            uri String = source.field("primary").boolean().orElse(false) ? document.uri.clone() : getURIFromFilename(filename)
+            locations.add(JSON({
+                AsymmetricPair("uri", JSON(uri.commit())),
+                AsymmetricPair("range", source.field("range").toOwned()),
+            }))
         }
     }
 
-    each Enum in document.enums {
-        if it.symbol.name == identifier {
-            location <Location> Optional = it.symbol.source.toLocation()
-
-            if location.has {
-                result.add(location.value.toJSON())
-            }
-        }
-    }
-
-    return result.commit()
+    return locations.commit()
 }

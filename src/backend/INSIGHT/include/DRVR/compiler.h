@@ -117,6 +117,12 @@ typedef struct compiler {
     // If NULL, then use ADEPT_VERSION_STRING
     maybe_null_weak_cstr_t default_stdlib;
 
+    #ifdef ADEPT_INSIGHT_BUILD
+    // Local bindings from completed declarations, even if parsing later fails.
+    void (*insight_local)(void *data, weak_cstr_t name, source_t visibility);
+    void *insight_local_data;
+    #endif
+
     adept_error_t *error;
     adept_warning_t *warnings;
     length_t warnings_length;

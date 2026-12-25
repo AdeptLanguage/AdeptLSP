@@ -1,75 +1,60 @@
-
-import cstdio
-
-func getTextIndex(text String, position Position) <usize> Optional {
-    line usize = 0
-    character usize = 0
-
-    for i usize = 0; i < text.length; i++ {
-        if line == position.line and character == position.character {
-            return some(i)
-        }
-
-        if text[i] == '\n'ub {
-            line++
-            character = 0
-        } else {
-            character++
-        }
-    }
-
-    return none()
+// Paths in file URIs are percent-encoded UTF-8.
+func hexValue(byte ubyte) int {
+    if byte >= '0'ub and byte <= '9'ub, return byte - '0'ub
+    if byte >= 'A'ub and byte <= 'F'ub, return byte - 'A'ub + 10
+    if byte >= 'a'ub and byte <= 'f'ub, return byte - 'a'ub + 10
+    return -1
 }
 
-func getTextPositionInContent(content String, index usize) Position {
-    line, character usize = 0
+func getFilenameFromURI(uri String) String {
+    unless uri.startsWith("file://"), return uri.clone()
 
-    for count usize = 0; count < index; count++ {
-        if content[count] == '\n'ub {
-            line++
-            character = 0
-        } else {
-            character++
+    start usize = 7
+    if uri.startsWith("file://localhost/"), start = 16
+
+    #if __windows__
+        if start + 2 < uri.length and uri[start + 2] == ':'ub, start++
+    #end
+
+    filename String
+    for i usize = start; i < uri.length; i++ {
+        if uri[i] == '%'ub and i + 2 < uri.length {
+            high int = hexValue(uri[i + 1])
+            low int = hexValue(uri[i + 2])
+            if high >= 0 and low >= 0 and (high != 0 or low != 0) {
+                filename.append((high * 16 + low) as ubyte)
+                i += 2
+                continue
+            }
         }
+        filename.append(uri[i])
     }
-
-    return Position(line, character)
+    return filename.commit()
 }
 
-func getTextPositionInFile(filename String, index usize) <Position> Optional {
-    filename_cstr *ubyte = filename.cstr()
-    defer delete filename_cstr
+func getURIFromFilename(filename String) String {
+    uri String = "file://".clone()
+    digits String = "0123456789ABCDEF"
 
-    line, character usize = 0
+    #if __windows__
+        if filename.length >= 2 and filename[1] == ':'ub, uri.append('/'ub)
+    #end
 
-    f *FILE = fopen(filename_cstr, 'r')
-
-    if f == null {
-        return none()
-    }
-    defer fclose(f)
-
-    buf 1 ubyte
-
-    for count usize = 0; count < index; count++ {
-        res int = fread(&buf, sizeof ubyte, 1, f)
-
-        if res == 0 {
-            return none()
-        }
-
-        if res < 0 {
-            return none()
-        }
-
-        if buf[0] == '\n'ub {
-            line++
-            character = 0
+    for i usize = 0; i < filename.length; i++ {
+        byte ubyte = filename[i]
+        #if __windows__
+            if byte == '\\'ub, byte = '/'ub
+        #end
+        letter bool = (byte >= 'a'ub and byte <= 'z'ub) or (byte >= 'A'ub and byte <= 'Z'ub)
+        digit bool = byte >= '0'ub and byte <= '9'ub
+        path_byte bool = byte == '/'ub or byte == ':'ub or byte == '-'ub or byte == '_'ub or byte == '.'ub or byte == '~'ub
+        if letter or digit or path_byte {
+            uri.append(byte)
         } else {
-            character++
+            uri.append('%'ub)
+            uri.append(digits[byte / 16])
+            uri.append(digits[byte % 16])
         }
     }
-
-    return some(Position(line, character))
+    return uri.commit()
 }
-

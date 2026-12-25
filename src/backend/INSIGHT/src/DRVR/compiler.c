@@ -254,6 +254,10 @@ void compiler_init(compiler_t *compiler){
     #endif // ENABLE_DEBUG_FEATURES
     
     compiler->default_stdlib = NULL;
+    #ifdef ADEPT_INSIGHT_BUILD
+    compiler->insight_local = NULL;
+    compiler->insight_local_data = NULL;
+    #endif
     compiler->error = NULL;
     compiler->warnings = NULL;
     compiler->warnings_length = 0;
@@ -712,7 +716,7 @@ void show_help(bool show_advanced_options){
     printf("     /▔▔\\\n");
     printf("    /    \\    \n");
     printf("   /      \\    \n");
-    printf("  /   /\\   \\        The Adept Compiler v%s - (c) 2016-2024 Isaac Shelton\n", ADEPT_VERSION_STRING);
+    printf("  /   /\\   \\        The Adept Compiler v%s - (c) 2016-2026 Isaac Shelton\n", ADEPT_VERSION_STRING);
     printf(" /   /\\__   \\\n");
     printf("/___/    \\___\\\n\n");
     terminal_set_color(TERMINAL_COLOR_DEFAULT);

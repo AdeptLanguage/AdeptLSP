@@ -23,13 +23,12 @@ void query_free(query_t *query){
 }
 
 successful_t query_parse(weak_cstr_t json, query_t *out_query, strong_cstr_t *out_error){
-    jsmnh_obj_ctx_t ctx;
+    jsmnh_obj_ctx_t ctx = {0};
+    query_init(out_query);
     if(jsmnh_obj_ctx_easy_init(&ctx, json, strlen(json))){
         if(out_error) *out_error = strclone("Failed to parse JSON structure");
         goto failure;
     }
-
-    query_init(out_query);
 
     for(length_t section = 0; section != ctx.total_sections; section++){
         // Get next key inside request
@@ -79,7 +78,6 @@ successful_t query_parse(weak_cstr_t json, query_t *out_query, strong_cstr_t *ou
         } else if(jsmnh_obj_ctx_eq(&ctx, "warnings")){
             // "warnings" : ...
 
-            bool warnings;
             if(!jsmnh_obj_ctx_get_boolean(&ctx, &out_query->warnings)){
                 *out_error = mallocandsprintf("Expected boolean value for '%s'", ctx.value.content);
                 goto failure;

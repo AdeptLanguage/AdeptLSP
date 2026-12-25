@@ -25,14 +25,53 @@
 
 defer_scope_t defer_scope_create(defer_scope_t *parent, weak_cstr_t label, trait_t traits){
     return (defer_scope_t){
-        .list = (ast_expr_list_t){0},
         .parent = parent,
         .label = label,
         .traits = traits,
     };
 }
 
+#ifdef ADEPT_INSIGHT_BUILD
+typedef struct insight_local {
+    strong_cstr_t name;
+    length_t start;
+} insight_local_t;
+
+static length_t insight_offset(parse_ctx_t *ctx){
+    return *ctx->i < ctx->tokenlist->length
+        ? parse_ctx_peek_source(ctx).index
+        : ctx->object->buffer_length;
+}
+
+void parse_insight_add_local(parse_ctx_t *ctx, defer_scope_t *scope, weak_cstr_t name){
+    if(!ctx->compiler->insight_local || !scope || !name) return;
+
+    scope->insight_ctx = ctx;
+    expand((void**) &scope->insight_locals, sizeof(insight_local_t),
+        scope->insight_locals_length, &scope->insight_locals_capacity, 1, 4);
+    scope->insight_locals[scope->insight_locals_length++] = (insight_local_t){
+        .name = strclone(name),
+        .start = insight_offset(ctx),
+    };
+}
+#endif
+
 void defer_scope_free(defer_scope_t *defer_scope){
+    #ifdef ADEPT_INSIGHT_BUILD
+    if(defer_scope->insight_ctx){
+        parse_ctx_t *ctx = defer_scope->insight_ctx;
+        length_t end = insight_offset(ctx);
+        for(length_t i = defer_scope->insight_locals_length; i > 0; i--){
+            insight_local_t *local = &defer_scope->insight_locals[i - 1];
+            if(end >= local->start){
+                source_t visibility = {local->start, end - local->start, ctx->object->index};
+                ctx->compiler->insight_local(ctx->compiler->insight_local_data, local->name, visibility);
+            }
+            free(local->name);
+        }
+        free(defer_scope->insight_locals);
+    }
+    #endif
     ast_expr_list_free(&defer_scope->list);
 }
 
@@ -83,7 +122,21 @@ ast_expr_list_t defer_scope_unwind_completely(defer_scope_t *defer_scope){
     return list;
 }
 
+static errorcode_t parse_stmts_impl(parse_ctx_t *ctx, ast_expr_list_t *stmt_list, defer_scope_t *defer_scope, trait_t mode);
+
 errorcode_t parse_stmts(parse_ctx_t *ctx, ast_expr_list_t *stmt_list, defer_scope_t *defer_scope, trait_t mode){
+    #ifdef ADEPT_INSIGHT_BUILD
+    defer_scope_t *previous = ctx->insight_scope;
+    ctx->insight_scope = defer_scope;
+    #endif
+    errorcode_t result = parse_stmts_impl(ctx, stmt_list, defer_scope, mode);
+    #ifdef ADEPT_INSIGHT_BUILD
+    ctx->insight_scope = previous;
+    #endif
+    return result;
+}
+
+static errorcode_t parse_stmts_impl(parse_ctx_t *ctx, ast_expr_list_t *stmt_list, defer_scope_t *defer_scope, trait_t mode){
     // NOTE: Outputs statements to stmt_list
     // NOTE: Ends on 'i' pointing to a '}' token
     // NOTE: Even if this function returns FAILURE, statements appended to stmt_list still must be freed
@@ -374,6 +427,10 @@ errorcode_t parse_stmts(parse_ctx_t *ctx, ast_expr_list_t *stmt_list, defer_scop
                 ast_expr_list_t each_in_stmt_list = ast_expr_list_create(4);
                 defer_scope_t each_in_defer_scope = defer_scope_create(defer_scope, label, BREAKABLE | CONTINUABLE);
 
+                #ifdef ADEPT_INSIGHT_BUILD
+                parse_insight_add_local(ctx, &each_in_defer_scope, it_name ? it_name : "it");
+                parse_insight_add_local(ctx, &each_in_defer_scope, "idx");
+                #endif
                 if(parse_stmts(ctx, &each_in_stmt_list, &each_in_defer_scope, stmts_mode)){
                     ast_expr_list_free(&each_in_stmt_list);
                     ast_type_free_fully(it_type);
@@ -454,6 +511,9 @@ errorcode_t parse_stmts(parse_ctx_t *ctx, ast_expr_list_t *stmt_list, defer_scop
                 ast_expr_list_t repeat_stmt_list = ast_expr_list_create(4);
                 defer_scope_t repeat_defer_scope = defer_scope_create(defer_scope, label, BREAKABLE | CONTINUABLE);
 
+                #ifdef ADEPT_INSIGHT_BUILD
+                parse_insight_add_local(ctx, &repeat_defer_scope, idx_name ? idx_name : "idx");
+                #endif
                 if(parse_stmts(ctx, &repeat_stmt_list, &repeat_defer_scope, stmts_mode)){
                     ast_expr_list_free(&repeat_stmt_list);
                     ast_expr_free_fully(limit);
@@ -897,6 +957,9 @@ errorcode_t parse_stmt_mid_declare(parse_ctx_t *ctx, ast_expr_list_t *stmt_list,
         ast_type_t type = is_last ? master_type : ast_type_clone(&master_type);
         ast_expr_t *value = is_last ? initial_value : ast_expr_clone_if_not_null(initial_value);
 
+        #ifdef ADEPT_INSIGHT_BUILD
+        parse_insight_add_local(ctx, ctx->insight_scope, names[i]);
+        #endif
         ast_expr_list_append(stmt_list, ast_expr_create_declaration(declare_stmt_type, source_list[i], names[i], type, traits, value, inputs));
     }
 
@@ -939,6 +1002,10 @@ errorcode_t parse_switch(parse_ctx_t *ctx, ast_expr_list_t *stmt_list, defer_sco
                 ast_expr_t *condition;
                 source_t case_source = parse_ctx_peek_source(ctx);
                 
+                defer_scope_fulfill(&current_defer_scope, list);
+                defer_scope_free(&current_defer_scope);
+                current_defer_scope = defer_scope_create(parent_defer_scope, NULL, FALLTHROUGHABLE);
+
                 if( parse_eat(ctx, TOKEN_CASE, "Expected 'case' keyword for switch case")
                  || parse_expr(ctx, &condition)
                  || parse_eat(ctx, TOKEN_NEXT, NULL) == ALT_FAILURE // Skip over ',' if present
@@ -946,14 +1013,9 @@ errorcode_t parse_switch(parse_ctx_t *ctx, ast_expr_list_t *stmt_list, defer_sco
                     goto failure;
                 }
 
-                defer_scope_fulfill(&current_defer_scope, list);
-                defer_scope_free(&current_defer_scope);
-                current_defer_scope = defer_scope_create(parent_defer_scope, NULL, FALLTHROUGHABLE);
-
                 ast_case_t *newest_case = ast_case_list_append(&cases, (ast_case_t){
                     .condition = condition,
                     .source = case_source,
-                    .statements = {0},
                 });
 
                 list = &newest_case->statements;
@@ -981,11 +1043,11 @@ errorcode_t parse_switch(parse_ctx_t *ctx, ast_expr_list_t *stmt_list, defer_sco
 
 no_more_statements:
 
-    // Skip over '}'
-    *ctx->i += 1;
-
     defer_scope_fulfill(&current_defer_scope, list);
     defer_scope_free(&current_defer_scope);
+
+    // Skip over '}'
+    *ctx->i += 1;
 
     ast_expr_list_append_unchecked(stmt_list, ast_expr_create_switch(source, value, cases, or_default, is_exhaustive));
     return SUCCESS;
@@ -1004,15 +1066,12 @@ errorcode_t parse_conditionless_block(parse_ctx_t *ctx, ast_expr_list_t *stmt_li
     ast_expr_list_t block_stmt_list = ast_expr_list_create(4);
     defer_scope_t block_defer_scope = defer_scope_create(defer_scope, NULL, TRAIT_NONE);
 
-    if( parse_stmts(ctx, &block_stmt_list, &block_defer_scope, PARSE_STMTS_STANDARD)
-     || parse_eat(ctx, TOKEN_END, "Expected '}' to close condition-less block")
-    ){
+    errorcode_t result = parse_stmts(ctx, &block_stmt_list, &block_defer_scope, PARSE_STMTS_STANDARD);
+    defer_scope_free(&block_defer_scope);
+    if(result || parse_eat(ctx, TOKEN_END, "Expected '}' to close condition-less block")){
         ast_expr_list_free(&block_stmt_list);
-        defer_scope_free(&block_defer_scope);
         return FAILURE;
     }
-
-    defer_scope_free(&block_defer_scope);
 
     ast_expr_list_append_unchecked(stmt_list, (ast_expr_t*) malloc_init(ast_expr_conditionless_block_t, {
         .id = EXPR_CONDITIONLESS_BLOCK,

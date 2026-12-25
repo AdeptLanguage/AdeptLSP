@@ -363,6 +363,15 @@ errorcode_t parse_func_head(parse_ctx_t *ctx, ast_func_head_t *out_head, ast_fun
     return SUCCESS;
 }
 
+#ifdef ADEPT_INSIGHT_BUILD
+static void register_parameters(parse_ctx_t *ctx, defer_scope_t *scope, ast_func_t *func){
+    for(length_t i = 0; func->arg_names && i < func->arity; i++){
+        parse_insight_add_local(ctx, scope, func->arg_names[i]);
+    }
+    parse_insight_add_local(ctx, scope, func->variadic_arg_name);
+}
+#endif
+
 errorcode_t parse_func_body(parse_ctx_t *ctx, ast_func_t *func){
     if(func->traits & AST_FUNC_FOREIGN) {
         #ifdef ADEPT_INSIGHT_BUILD
@@ -390,7 +399,17 @@ errorcode_t parse_func_body(parse_ctx_t *ctx, ast_func_t *func){
         if(parse_ignore_newlines(ctx, "Expected function body")) return FAILURE;
 
         ast_expr_t *return_expression;
-        if(parse_expr(ctx, &return_expression)) return FAILURE;
+        #ifdef ADEPT_INSIGHT_BUILD
+        register_parameters(ctx, &defer_scope, func);
+        defer_scope_t *previous = ctx->insight_scope;
+        ctx->insight_scope = &defer_scope;
+        #endif
+        errorcode_t result = parse_expr(ctx, &return_expression);
+        #ifdef ADEPT_INSIGHT_BUILD
+        ctx->insight_scope = previous;
+        #endif
+        defer_scope_free(&defer_scope);
+        if(result) return FAILURE;
 
         stmts = ast_expr_list_create(1);
         ast_expr_list_append(&stmts, ast_expr_create_return(return_expression->source, return_expression, (ast_expr_list_t){0}));
@@ -407,6 +426,9 @@ errorcode_t parse_func_body(parse_ctx_t *ctx, ast_func_t *func){
 
     if(parse_eat(ctx, TOKEN_BEGIN, "Expected '{' after function prototype")) return FAILURE;
 
+    #ifdef ADEPT_INSIGHT_BUILD
+    register_parameters(ctx, &defer_scope, func);
+    #endif
     stmts = ast_expr_list_create(16);
     ctx->func = func;
 

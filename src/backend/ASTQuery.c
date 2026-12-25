@@ -127,7 +127,7 @@ static void add_enum_definition(json_builder_t *builder, compiler_t *compiler, a
     json_build_object_next(builder);
 }
 
-static void add_alias_definition(json_builder_t *builder, ast_alias_t *alias){
+static void add_alias_definition(json_builder_t *builder, compiler_t *compiler, ast_alias_t *alias){
     json_build_object_start(builder);
     json_build_object_key(builder, "name");
     json_build_string(builder, alias->name);
@@ -158,12 +158,15 @@ static void add_alias_definition(json_builder_t *builder, ast_alias_t *alias){
     free(typename);
 
     json_builder_append(builder, "\"");
+    json_build_object_next(builder);
+    json_build_object_key(builder, "source");
+    json_build_source(builder, compiler, alias->source);
     json_build_object_end(builder);
 
     json_build_object_next(builder);
 }
 
-static void add_named_expression_definition(json_builder_t *builder, ast_named_expression_t *named_expression){
+static void add_named_expression_definition(json_builder_t *builder, compiler_t *compiler, ast_named_expression_t *named_expression){
     json_build_object_start(builder);
     json_build_object_key(builder, "name");
     json_build_string(builder, named_expression->name);
@@ -177,6 +180,9 @@ static void add_named_expression_definition(json_builder_t *builder, ast_named_e
     json_builder_append_escaped(builder, value);
     free(value);
     json_builder_append(builder, "\"");
+    json_build_object_next(builder);
+    json_build_object_key(builder, "source");
+    json_build_source(builder, compiler, named_expression->source);
     json_build_object_end(builder);
 
     json_build_object_next(builder);
@@ -190,10 +196,15 @@ void build_ast(json_builder_t *builder, compiler_t *compiler, object_t *object, 
     {
         json_build_object_key(builder, "functions");
         json_build_array_start(builder);
+        bool has_function = false;
         for(length_t i = 0; i < ast->funcs_length; i++){
-            add_function_definition(builder, compiler, &ast->funcs[i], features & QUERY_FEATURE_INCLUDE_ARG_INFO);
+            ast_func_t *func = &ast->funcs[i];
+            // The parser allocates a function before its signature is complete.
+            if(!func->return_type.elements) continue;
+            add_function_definition(builder, compiler, func, features & QUERY_FEATURE_INCLUDE_ARG_INFO);
+            has_function = true;
         }
-        if(ast->funcs_length) json_builder_remove(builder, 1); // Remove trailing ','
+        if(has_function) json_builder_remove(builder, 1); // Remove trailing ','
         json_build_array_end(builder);
         json_build_object_next(builder);
 
@@ -230,7 +241,7 @@ void build_ast(json_builder_t *builder, compiler_t *compiler, object_t *object, 
         json_build_object_key(builder, "aliases");
         json_build_array_start(builder);
         for(length_t i = 0; i < ast->aliases_length; i++){
-            add_alias_definition(builder, &ast->aliases[i]);
+            add_alias_definition(builder, compiler, &ast->aliases[i]);
         }
         if(ast->aliases_length) json_builder_remove(builder, 1); // Remove trailing ','
         json_build_array_end(builder);
@@ -239,7 +250,7 @@ void build_ast(json_builder_t *builder, compiler_t *compiler, object_t *object, 
         json_build_object_key(builder, "namedExpressions");
         json_build_array_start(builder);
         for(length_t i = 0; i < ast->named_expressions.length; i++){
-            add_named_expression_definition(builder, &ast->named_expressions.expressions[i]);
+            add_named_expression_definition(builder, compiler, &ast->named_expressions.expressions[i]);
         }
 
         if(ast->named_expressions.length) json_builder_remove(builder, 1); // Remove trailing ','
@@ -252,62 +263,22 @@ void build_identifierTokens(json_builder_t *builder, object_t *object){
     tokenlist_t *tokenlist = &object->tokenlist;
     token_t *tokens = tokenlist->tokens;
     source_t *sources = tokenlist->sources;
-    bool has_at_least_one_identifier_token = false;
+    bool first = true;
+    text_position_t position = {0};
 
     json_build_array_start(builder);
-
-    for(length_t i = 0; i != tokenlist->length; i++){
+    for(length_t i = 0; i < tokenlist->length; i++){
         if(tokens[i].id != TOKEN_WORD) continue;
 
-        if(has_at_least_one_identifier_token){
-            json_build_object_next(builder);
-        } else {
-            has_at_least_one_identifier_token = true;
-        }
-
-        token_t *token = &tokens[i];
-        source_t *source = &sources[i];
+        if(!first) json_build_next(builder);
+        first = false;
 
         json_build_object_start(builder);
         json_build_object_key(builder, "content");
-        json_build_string(builder, (weak_cstr_t) token->data);
-        json_build_object_next(builder);
+        json_build_string(builder, tokens[i].data);
+        json_build_next(builder);
         json_build_object_key(builder, "range");
-
-        int start_line, start_character, end_line, end_character;
-        lex_get_location(object->buffer, source->index, &start_line, &start_character);
-        lex_get_location(object->buffer, source->index + source->stride, &end_line, &end_character);
-
-        // zero-indexed
-        start_line--;
-        start_character--;
-        end_line--;
-        end_character--;
-
-        json_build_object_start(builder);
-
-        json_build_object_key(builder, "start");
-
-        json_build_object_start(builder);
-        json_build_object_key(builder, "line");
-        json_build_integer(builder, start_line);
-        json_build_object_next(builder);
-        json_build_object_key(builder, "character");
-        json_build_integer(builder, start_character);
-        json_build_object_end(builder);
-        json_build_object_next(builder);
-
-        json_build_object_key(builder, "end");
-
-        json_build_object_start(builder);
-        json_build_object_key(builder, "line");
-        json_build_integer(builder, end_line);
-        json_build_object_next(builder);
-        json_build_object_key(builder, "character");
-        json_build_integer(builder, end_character);
-        json_build_object_end(builder);
-        
-        json_build_object_end(builder);
+        json_build_range(builder, object, sources[i], &position);
         json_build_object_end(builder);
     }
 
@@ -684,9 +655,32 @@ static void build_calls(json_builder_t *builder, compiler_t *compiler, object_t 
     free(call_info.counts);
 }
 
+typedef struct {
+    json_builder_t builder;
+    object_t *object;
+    bool has_local;
+} local_completion_t;
+
+static void add_local_completion(void *data, weak_cstr_t name, source_t visibility){
+    local_completion_t *locals = data;
+    if(visibility.object_index != locals->object->index) return;
+    if(locals->has_local) json_build_next(&locals->builder);
+    locals->has_local = true;
+
+    json_build_object_start(&locals->builder);
+    json_build_object_key(&locals->builder, "name");
+    json_build_string(&locals->builder, name);
+    json_build_next(&locals->builder);
+    json_build_object_key(&locals->builder, "range");
+    text_position_t position = {0};
+    json_build_range(&locals->builder, locals->object, visibility, &position);
+    json_build_object_end(&locals->builder);
+}
+
 void handle_ast_query(query_t *query, json_builder_t *builder){
     bool lexing_succeeded = false;
     bool validation_succeeded = false;
+    strong_cstr_t identifierTokens = NULL;
 
     if(query->infrastructure == NULL){
         json_build_string(builder, "AST query is missing field 'infrastructure'");
@@ -707,11 +701,19 @@ void handle_ast_query(query_t *query, json_builder_t *builder){
     compiler_init(&compiler);
     object_t *object = compiler_new_object(&compiler);
 
+    local_completion_t locals = {.object = object};
+    if(query->features & QUERY_FEATURE_LOCALS){
+        json_builder_init(&locals.builder);
+        json_build_array_start(&locals.builder);
+        compiler.insight_local = add_local_completion;
+        compiler.insight_local_data = &locals;
+    }
+
     object->filename = strclone(query->filename);
     object->full_filename = filename_absolute(object->filename);
     
     // Force object->full_filename to not be NULL
-    if(object->full_filename == NULL) object->full_filename = strclone("");
+    if(object->full_filename == NULL) object->full_filename = strclone(object->filename);
 
     // Set compiler root
     compiler.root = strclone(query->infrastructure);
@@ -728,8 +730,6 @@ void handle_ast_query(query_t *query, json_builder_t *builder){
     
     if(lex_buffer(&compiler, object))   goto store_and_cleanup;
     lexing_succeeded = true;
-
-    strong_cstr_t identifierTokens = NULL;
 
     {
         json_builder_t identifierTokensBuilder;
@@ -798,11 +798,25 @@ store_and_cleanup:
         json_build_null(builder);
     }
 
-    if(query->features & QUERY_FEATURE_INCLUDE_CALLS){
+    if(lexing_succeeded && !validation_succeeded && (query->features & QUERY_FEATURE_PARTIAL_AST)){
+        json_build_next(builder);
+        json_build_object_key(builder, "partialAst");
+        build_ast(builder, &compiler, object, query->features);
+    }
+
+    if(validation_succeeded && query->features & QUERY_FEATURE_INCLUDE_CALLS){
         json_build_next(builder);
         json_build_object_key(builder, "calls");
 
         build_calls(builder, &compiler, object, query->features);
+    }
+
+    if(query->features & QUERY_FEATURE_LOCALS){
+        json_build_array_end(&locals.builder);
+        json_build_next(builder);
+        json_build_object_key(builder, "locals");
+        json_builder_append(builder, locals.builder.buffer);
+        json_builder_free(&locals.builder);
     }
 
     json_build_array_next(builder);
@@ -816,7 +830,6 @@ store_and_cleanup:
     }
     json_build_object_end(builder);
 
-cleanup:
     compiler_free(&compiler);
     return;
 }

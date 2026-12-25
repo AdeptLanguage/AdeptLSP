@@ -27,7 +27,7 @@ maybe_index_t strong_cstr_list_bsearch(const strong_cstr_list_t *list, const cha
 }
 
 void strong_cstr_list_sort(strong_cstr_list_t *list){
-    qsort(list->items, list->length, sizeof(strong_cstr_t), (int(*)(const void *, const void *)) &string_compare_for_qsort);
+    if(list->length > 1) qsort(list->items, list->length, sizeof(strong_cstr_t), (int(*)(const void *, const void *)) &string_compare_for_qsort);
 }
 
 void strong_cstr_list_presorted_remove_duplicates(strong_cstr_list_t *list){

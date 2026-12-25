@@ -524,6 +524,9 @@ errorcode_t lex_buffer(compiler_t *compiler, object_t *object){
     // REQUIREMENT: The attached buffer 'object->buffer' must be terminated with '\n\0'
     //     (where \0 is not included in the 'object->buffer_size')
 
+    // The object owns its input even when tokenization fails.
+    object->compilation_stage = COMPILATION_STAGE_TOKENLIST;
+
     const char *buffer = object->buffer;
     length_t buffer_length = object->buffer_length;
     length_t estimate = buffer_length / 3;
@@ -545,6 +548,7 @@ errorcode_t lex_buffer(compiler_t *compiler, object_t *object){
         switch(buffer[ctx.i]){
         case ' ':
         case '\t':
+        case '\r':
             ctx.i += 1;
             break;
         case '(': case ')':
@@ -666,16 +670,13 @@ errorcode_t lex_buffer(compiler_t *compiler, object_t *object){
                     break;
                 }
 
-                int line, column;
-                lex_get_location(buffer, ctx.i, &line, &column);
-                redprintf("%s:%d:%d: Unrecognized symbol '%c' (0x%02X)\n", filename_name_const(object->filename), line, column, buffer[ctx.i], (int) buffer[ctx.i]);
-                compiler_print_source(compiler, line, (source_t){ctx.i, 0, ctx.object_index});
+                compiler_panicf(compiler, (source_t){ctx.i, 1, ctx.object_index},
+                    "Unrecognized symbol (0x%02X)", (unsigned char) c);
                 goto failure;
             }
         }
     }
 
-    object->compilation_stage = COMPILATION_STAGE_TOKENLIST;
     object->tokenlist = ctx.tokenlist;
     return SUCCESS;
 

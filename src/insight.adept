@@ -1,10 +1,20 @@
+import cstdlib
 
 foreign "../obj/insight.a"
-foreign server_main(*ubyte) *ubyte
+foreign server_document(*ubyte, *ubyte, *ubyte) *ubyte
+foreign server_binary_stdio() void
 
-func invokeInsight(json JSON) JSON {
-    serialized String = json.serialize()
-    serialized.append('\0'ub)
+func invokeInsight(filename, code String) JSON {
+    root_cstr *ubyte = adeptls\infrastructure.cstr()
+    filename_cstr *ubyte = filename.cstr()
+    code_cstr *ubyte = code.cstr()
+    defer {
+        delete root_cstr
+        delete filename_cstr
+        delete code_cstr
+    }
 
-    return JSONFromString(StringView(server_main(serialized.array)))
+    response *ubyte = server_document(root_cstr, filename_cstr, code_cstr)
+    defer free(response)
+    return JSONFromString(StringView(response))
 }

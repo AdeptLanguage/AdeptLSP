@@ -2,6 +2,10 @@
 CC=gcc
 AR=ar
 ADEPT2-8=adept
+PYTHON ?= python3
+ADEPT_SOURCE ?= ../Adept
+ADEPT_BUILD ?= $(ADEPT_SOURCE)/build
+CMAKE ?= cmake
 SRCDIR=src/backend
 OBJDIR=obj
 C_SOURCES=$(wildcard $(SRCDIR)/*.c) \
@@ -16,12 +20,10 @@ C_SOURCES=$(wildcard $(SRCDIR)/*.c) \
 		$(wildcard $(SRCDIR)/INSIGHT/src/PARSE/*.c) \
 		$(wildcard $(SRCDIR)/INSIGHT/src/TOKEN/*.c) \
 		$(wildcard $(SRCDIR)/INSIGHT/src/UTIL/*.c)
-ADEPT_SOURCES=$(wildcard *.adept)
-INCLUDE=include
-INSIGHT_INCLUDE=$(SRCDIR)/INSIGHT/include
+ADEPT_SOURCES=$(wildcard *.adept src/*.adept)
 INSIGHT=obj/insight.a
 C_OBJECTS=$(C_SOURCES:$(SRCDIR)/%.c=$(OBJDIR)/%.o)
-CFLAGS=-c -Wall -I"$(SRCDIR)/include" -I"$(SRCDIR)/INSIGHT/include" -O3 -DADEPT_INSIGHT_BUILD
+CFLAGS=-c -Wall -I"$(SRCDIR)/include" -I"$(SRCDIR)/INSIGHT/include" -O3 -DADEPT_INSIGHT_BUILD -MMD -MP
 
 release: $(INSIGHT) $(ADEPT_SOURCES)
 	$(ADEPT2-8) main.adept
@@ -29,10 +31,10 @@ release: $(INSIGHT) $(ADEPT_SOURCES)
 debug: $(INSIGHT) $(ADEPT_SOURCES)
 	$(ADEPT2-8) debug.adept
 
-$(INSIGHT): out-directories $(C_OBJECTS)
+$(INSIGHT): $(C_OBJECTS)
 	$(AR) -rcs $(INSIGHT) $(C_OBJECTS)
 
-$(C_OBJECTS): $(OBJDIR)/%.o : $(SRCDIR)/%.c
+$(C_OBJECTS): $(OBJDIR)/%.o : $(SRCDIR)/%.c | out-directories
 	$(CC) $(CFLAGS) $< -o $@
 
 clean:
@@ -74,3 +76,16 @@ else
 	@mkdir -p obj/INSIGHT/src/TOKEN
 	@mkdir -p obj/INSIGHT/src/UTIL
 endif
+
+.PHONY: release debug clean deepclean out-directories test refresh-insight
+
+test: release
+	$(PYTHON) tests/test_lsp.py --adept "$(ADEPT2-8)"
+
+# Copy only the generated source and header trees. Local bridge code lives beside INSIGHT.
+refresh-insight:
+	$(CMAKE) --build "$(ADEPT_BUILD)" --target insight
+	$(CMAKE) -E copy_directory "$(ADEPT_SOURCE)/INSIGHT/include" "$(SRCDIR)/INSIGHT/include"
+	$(CMAKE) -E copy_directory "$(ADEPT_SOURCE)/INSIGHT/src" "$(SRCDIR)/INSIGHT/src"
+
+-include $(C_OBJECTS:.o=.d)

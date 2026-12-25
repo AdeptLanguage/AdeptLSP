@@ -1,34 +1,35 @@
-
-import List
 import string_util
 
-CONTENT_LENGTH_PREFIX String = "Content-Length: "
+define MAX_CONTENT_LENGTH = 32 * 1024 * 1024
 
-record Headers (content_length usize)
+func readContentLength() usize {
+    content_length usize = 0
+    header String
 
-func readHeaders() Headers {
-    headers Headers
-    header_text String
+    for count usize = 0; count < 8192; count++ {
+        byte int = getchar()
+        if byte == EOF, return 0
 
-    until break {
-        until header_text.endsWith("\r\n") {
-            header_text.append(getchar() as ubyte)
+        header.append(byte as ubyte)
+        if byte != '\n'ub, continue
+        if header == "\r\n", return content_length
+
+        normalized String = lowercase(header)
+        if normalized.startsWith("content-length:") {
+            if content_length != 0, return 0
+
+            value String = header.range(15, header.length).trimmedView()
+            for i usize = 0; i < value.length; i++ {
+                digit ubyte = value[i]
+                if digit < '0'ub or digit > '9'ub, return 0
+                content_length = content_length * 10uz + (digit - '0'ub) as usize
+                if content_length > MAX_CONTENT_LENGTH, return 0
+            }
+            if content_length == 0, return 0
         }
 
-        // End of headers
-        if header_text == "\r\n" {
-            break
-        }
-
-        if header_text.startsWith(CONTENT_LENGTH_PREFIX) {
-            length_string String = header_text.range(CONTENT_LENGTH_PREFIX.length, header_text.length).trimmedView()
-            headers.content_length = length_string.toUlong() as usize
-        } else {
-            // Ignore other kinds of headers
-        }
-
-        header_text = ""
+        header = ""
     }
 
-    return headers
+    return 0
 }

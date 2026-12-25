@@ -1,109 +1,56 @@
-
 import JSON
 import LinearMap
 import "datatypes.adept"
 
-record Document (
-    uri String,
-    version usize,
-    text_content String,
-    ast JSON,
-    identifierTokens <IdentifierToken> List,
-    functions <Function> List,
-    composites <Composite> List,
-    aliases <Alias> List,
-    function_aliases <FunctionAlias> List,
-    enums <Enum> List,
-    named_expressions <NamedExpression> List,
-    diagnostics <Diagnostic> List,
-) {
-    constructor(uri POD String, version usize, text_content POD String, ast POD JSON) {
-        this.uri = uri
-        this.version = version
-        this.text_content = text_content
-        this.ast = ast
-    }
+record Document (uri String, version double, analysis JSON)
 
-    func __assign__(other POD Document) {
-        this.uri = other.uri.toOwned()
-        this.version = other.version
-        this.text_content = other.text_content.toOwned()
-        this.ast = other.ast.toOwned()
-        this.identifierTokens = other.identifierTokens.clone()
-        this.functions = other.functions.clone()
-        this.composites = other.composites.clone()
-        this.aliases = other.aliases.clone()
-        this.function_aliases = other.function_aliases.clone()
-        this.enums = other.enums.clone()
-        this.named_expressions = other.named_expressions.clone()
-        this.diagnostics = other.diagnostics.clone()
-    }
-}
-
-struct Documents (documents <String, Document> LinearMap) {
-    func set(uri String, text_content String, version usize) {
-        document *Document = this.documents.getPointer(uri)
-
-        if document == null {
-            log("Creating document `%S`...\n", uri)
-            element *<String, Document> AsymmetricPair = this.documents.elements.add()
-            element.first = uri.clone()
-            element.second = POD Document(uri.toOwned(), version, text_content.toOwned(), JSON\undefined())
-            return
-        }
-
-        log("Updating document `%S`...\n", uri)
-        document.text_content = text_content.toOwned()
-        document.version = version
-    }
-
-    func remove(uri String) {
-        log("Removing document `%S`...\n", uri)
-        this.documents.remove(uri)
-    }
-
-    func getPointer(uri String) *Document {
-        return this.documents.getPointer(uri)
-    }
-}
-
-adeptls\documents Documents
+adeptls\documents <String, Document> LinearMap
 
 func openDocument(message *Message) {
-    log("Processing textDocument\\didOpen\n")
+    item JSON = message.params.field("textDocument")
+    uri String = item.field("uri").string().orElse("")
+    text <String> Optional = item.field("text").string()
+    if uri == "" or !text.has, return
 
-    uri String = message.params.field("textDocument").field("uri").string().orElse("")
-    text_content String = message.params.field("textDocument").field("text").string().orElse("")
-    version usize = message.params.field("textDocument").field("version").number().orElse(0.0) as usize
+    document *Document = adeptls\documents.getPointer(uri)
+    if document == null {
+        element *<String, Document> AsymmetricPair = adeptls\documents.elements.add()
+        element.first = uri.clone()
+        document = &element.second
+        document.uri = uri.clone()
+    }
 
-    adeptls\documents.set(uri.commit(), text_content.commit(), version)
-    update(uri)
+    document.version = item.field("version").number().orElse(0.0)
+    update(document, text.value)
 }
 
 func changeDocument(message *Message) {
-    log("Processing textDocument\\didChange\n")
+    item JSON = message.params.field("textDocument")
+    uri String = item.field("uri").string().orElse("")
+    document *Document = adeptls\documents.getPointer(uri)
+    if document == null, return
 
-    uri String = message.params.field("textDocument").field("uri").string().orElse("")
-    version usize = message.params.field("textDocument").field("version").number().orElse(0.0) as usize
+    version double = item.field("version").number().orElse(document.version)
+    if version <= document.version, return
+
     changes <<JSON> List> Optional = message.params.field("contentChanges").array()
+    if !changes.has, return
 
-    if changes.has {
-        log("Has changes\n")
-        last *JSON = changes.get().last()
+    last *JSON = changes.get().last()
+    if last == null, return
 
-        if last != null {
-            log("Has latest change\n")
-            text_content String = last.field("text").string().orElse("")
-            adeptls\documents.set(uri, text_content.commit(), version)
-            update(uri)
-        }
-    }
+    text <String> Optional = last.field("text").string()
+    if !text.has or last.field("range").kind() != ::UNDEFINED, return
+
+    document.version = version
+    update(document, text.value)
 }
 
 func closeDocument(message *Message) {
-    log("Processing textDocument\\didClose\n")
-
     uri String = message.params.field("textDocument").field("uri").string().orElse("")
-    adeptls\documents.remove(uri.commit())
-}
+    document *Document = adeptls\documents.getPointer(uri)
+    if document == null, return
 
+    publishDiagnostics(document, JSON\array())
+    adeptls\documents.remove(uri)
+}

@@ -33,7 +33,7 @@ void handle_validation_query(query_t *query, json_builder_t *builder){
     object->full_filename = filename_absolute(object->filename);
     
     // Force object->full_filename to not be NULL
-    if(object->full_filename == NULL) object->full_filename = strclone("");
+    if(object->full_filename == NULL) object->full_filename = strclone(object->filename);
 
     // Set compiler root
     compiler.root = strclone(query->infrastructure);
@@ -94,7 +94,6 @@ store_and_cleanup:
 
     json_build_array_end(builder);
 
-cleanup:
     compiler_free(&compiler);
     return;
 }
