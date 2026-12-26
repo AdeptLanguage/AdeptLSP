@@ -34,7 +34,8 @@ func lsp\readMessage() *Message {
 
 func lsp\writeMessage(json JSON) {
     content String = json.serialize()
-    printf("Content-Length: %zu\r\n\r\n", content.length)
+    header String = "Content-Length: " + toString(content.length) + "\r\n\r\n"
+    fwrite(header.array, 1, header.length, stdout)
     fwrite(content.array, 1, content.length, stdout)
     fflush(stdout)
 }
