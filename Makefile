@@ -26,10 +26,10 @@ C_OBJECTS=$(C_SOURCES:$(SRCDIR)/%.c=$(OBJDIR)/%.o)
 CFLAGS=-c -Wall -I"$(SRCDIR)/include" -I"$(SRCDIR)/INSIGHT/include" -O3 -DADEPT_INSIGHT_BUILD -MMD -MP
 
 release: $(INSIGHT) $(ADEPT_SOURCES)
-	$(ADEPT2-8) main.adept
+	"$(ADEPT2-8)" main.adept
 
 debug: $(INSIGHT) $(ADEPT_SOURCES)
-	$(ADEPT2-8) debug.adept
+	"$(ADEPT2-8)" debug.adept
 
 $(INSIGHT): $(C_OBJECTS)
 	$(AR) -rcs $(INSIGHT) $(C_OBJECTS)
@@ -48,19 +48,7 @@ deepclean: clean
 
 out-directories:
 ifeq ($(OS), Windows_NT)
-	@if not exist obj mkdir obj
-	@if not exist obj\INSIGHT\src mkdir obj\INSIGHT\src
-	@if not exist obj\INSIGHT\src\AST mkdir obj\INSIGHT\src\AST
-	@if not exist obj\INSIGHT\src\AST\EXPR mkdir obj\INSIGHT\src\AST\EXPR
-	@if not exist obj\INSIGHT\src\AST\POLY mkdir obj\INSIGHT\src\AST\POLY
-	@if not exist obj\INSIGHT\src\AST\TYPE mkdir obj\INSIGHT\src\AST\TYPE
-	@if not exist obj\INSIGHT\src\AST\UTIL mkdir obj\INSIGHT\src\AST\UTIL
-	@if not exist obj\INSIGHT\src\BRIDGE mkdir obj\INSIGHT\src\BRIDGE
-	@if not exist obj\INSIGHT\src\DRVR mkdir obj\INSIGHT\src\DRVR
-	@if not exist obj\INSIGHT\src\LEX mkdir obj\INSIGHT\src\LEX
-	@if not exist obj\INSIGHT\src\PARSE mkdir obj\INSIGHT\src\PARSE
-	@if not exist obj\INSIGHT\src\TOKEN mkdir obj\INSIGHT\src\TOKEN
-	@if not exist obj\INSIGHT\src\UTIL mkdir obj\INSIGHT\src\UTIL
+	@$(CMAKE) -E make_directory $(sort $(dir $(C_OBJECTS)))
 else
 	@mkdir -p obj
 	@mkdir -p obj/INSIGHT/src

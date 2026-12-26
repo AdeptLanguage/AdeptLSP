@@ -108,9 +108,13 @@ jobs:
           cmake -S upstream-adept -B upstream-adept/build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DLLVM_DIR="$(llvm-config --cmakedir)"
           cmake --build upstream-adept/build --target adept
+          # Adept's Windows build copies DLLs from its standalone bundle beside adept.exe.
+          # Use the matching MSYS2 runtime for the compiler and its child processes.
+          mkdir -p upstream-adept/build/bundled-dlls
+          mv upstream-adept/build/*.dll upstream-adept/build/bundled-dlls/
+          adept="$(cygpath -am upstream-adept/build/adept.exe)"
           mingw32-make SHELL=cmd refresh-insight ADEPT_SOURCE=upstream-adept
-          export PATH="$PWD/upstream-adept/build:$PATH"
-          mingw32-make -j2 SHELL=cmd test ADEPT2-8=adept.exe PYTHON=python
+          mingw32-make -j2 SHELL=cmd test ADEPT2-8="$adept" PYTHON=python
           mv adeptls.exe "$ARTIFACT"
 
       - name: Upload tested binary
